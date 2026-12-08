@@ -1,7 +1,10 @@
 # -*- coding: utf-8 -*-
 from datetime import date, datetime
 from email.utils import formataddr
+import json
+import os
 import random
+import ssl
 import undetected_chromedriver as uc
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import Select, WebDriverWait
@@ -12,31 +15,87 @@ from email.mime.text import MIMEText
 from email.header import Header
 
 # --- 全局配置 ---
-# 选择您要监控的领事馆: "SHANGHAI" / "WUHAN" / "SHENYANG"
-LOCATION_NAME = "SHANGHAI"
+# 所有个人设置都放在 config.json (已被 .gitignore 忽略，不会被提交)。
+# 首次使用: 复制 config.example.json 为 config.json 并填写。
+# 任何设置也可用环境变量覆盖，变量名为 VISA_<键名>，例如 VISA_EMAIL_PASSWORD。
+CONFIG_FILE = os.environ.get("VISA_CONFIG_FILE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json"))
 
-LOCATIONS = {
-    "SHANGHAI": {"name": "SHANGHAI", "id": "096bf614-b0db-ec11-a7b4-001dd80234f6"},
-    "WUHAN": {"name": "WUHAN", "id": "7b6af614-b0db-ec11-a7b4-001dd80234f6"},
-    "SHENYANG": {"name": "SHENYANG", "id": "0f6bf614-b0db-ec11-a7b4-001dd80234f6"},
+DEFAULTS = {
+    "APPLICANT_NAME": "REPLACE_WITH_NAME_SHOWN_ON_SCHEDULE_PAGE",
+    "LOCATION_NAME": "BEIJING",
+    "BOOKING_ENABLED": False,
+    "EARLIEST_DATE_STR": "today",        # 可接受的最早预约日期, "today" 表示运行当天
+    "LATEST_DATE_STR": "2027-01-31",     # 可接受的最晚预约日期
+    "DRY_RUN": True,                     # True=安全模式(不提交), False=真实预定
+    "KEEP_BROWSER_OPEN_ON_EXIT": True,   # 任务完成后是否保持浏览器打开
+    "SMTP_SERVER": "smtp.qq.com",
+    "SMTP_PORT": 465,
+    "EMAIL_SENDER": "",
+    "EMAIL_PASSWORD": "",
+    "EMAIL_RECEIVER": "",
 }
-LOCATION_VALUE_ID = LOCATIONS[LOCATION_NAME]["id"]
+PLACEHOLDER_NAME = DEFAULTS["APPLICANT_NAME"]
+
+
+def _coerce(value, default):
+    if isinstance(default, bool):
+        if isinstance(value, bool):
+            return value
+        return str(value).strip().lower() in ("1", "true", "yes", "on")
+    if isinstance(default, int):
+        return int(value)
+    return str(value)
+
+
+def load_config():
+    cfg = dict(DEFAULTS)
+    if os.path.exists(CONFIG_FILE):
+        with open(CONFIG_FILE, encoding="utf-8") as f:
+            user_cfg = json.load(f)
+        unknown = set(user_cfg) - set(DEFAULTS)
+        if unknown:
+            print(f"警告: config.json 中有未知的键，将被忽略: {sorted(unknown)}")
+        for k in DEFAULTS:
+            if k in user_cfg:
+                cfg[k] = _coerce(user_cfg[k], DEFAULTS[k])
+    else:
+        print(f"未找到配置文件 {CONFIG_FILE}，使用默认设置(仅监控，不预定)。")
+    for k in DEFAULTS:
+        env_val = os.environ.get(f"VISA_{k}")
+        if env_val:
+            cfg[k] = _coerce(env_val, DEFAULTS[k])
+    return cfg
+
+
+CONFIG = load_config()
+
+# 领事馆: 按下拉框中显示的文字匹配 (英文或中文都可)，不依赖内部 ID。
+LOCATION_NAME = CONFIG["LOCATION_NAME"].upper()
+LOCATION_ALIASES = {
+    "BEIJING": ["BEIJING", "北京"],
+    "SHANGHAI": ["SHANGHAI", "上海"],
+    "GUANGZHOU": ["GUANGZHOU", "广州"],
+    "WUHAN": ["WUHAN", "武汉"],
+    "SHENYANG": ["SHENYANG", "沈阳"],
+}
+LOCATION_MATCHES = LOCATION_ALIASES.get(LOCATION_NAME, [LOCATION_NAME])
 
 # --- 自动预定配置 ---
 BOOKING_CONFIG = {
-    "BOOKING_ENABLED": False,
-    "EARLIEST_DATE_STR": "2025-08-01",   # 可接受的最早预约日期
-    "LATEST_DATE_STR": "2025-08-31",     # 可接受的最晚预约日期
-    "DRY_RUN": True,                     # True=安全模式(不提交), False=真实预定
-    "KEEP_BROWSER_OPEN_ON_EXIT": True    # 任务完成后是否保持浏览器打开
+    "BOOKING_ENABLED": CONFIG["BOOKING_ENABLED"],
+    "EARLIEST_DATE_STR": date.today().isoformat() if CONFIG["EARLIEST_DATE_STR"].lower() == "today" else CONFIG["EARLIEST_DATE_STR"],
+    "LATEST_DATE_STR": CONFIG["LATEST_DATE_STR"],
+    "DRY_RUN": CONFIG["DRY_RUN"],
+    "KEEP_BROWSER_OPEN_ON_EXIT": CONFIG["KEEP_BROWSER_OPEN_ON_EXIT"],
 }
 
-# 邮件配置 (请替换为你自己的信息)
-SMTP_SERVER = "smtp.qq.com"
-SMTP_PORT = 465
-EMAIL_SENDER = "your_email@qq.com"
-EMAIL_PASSWORD = "your_smtp_app_password"
-EMAIL_RECEIVER = "your_receiver@example.com"
+# 邮件配置 (在 config.json 或环境变量中设置，不要写在代码里)
+SMTP_SERVER = CONFIG["SMTP_SERVER"]
+SMTP_PORT = CONFIG["SMTP_PORT"]
+EMAIL_SENDER = CONFIG["EMAIL_SENDER"]
+EMAIL_PASSWORD = CONFIG["EMAIL_PASSWORD"]
+EMAIL_RECEIVER = CONFIG["EMAIL_RECEIVER"]
+EMAIL_ENABLED = bool(EMAIL_SENDER and EMAIL_PASSWORD and EMAIL_RECEIVER)
 
 # --- 邮件发送函数 ---
 def send_notification_email(added_dates, removed_dates, all_dates):
@@ -72,17 +131,20 @@ def send_booking_confirmation_email(booked_date, booked_time):
     _send_email(subject, body)
 
 def _send_email(subject, body):
+    if not EMAIL_ENABLED:
+        print(f"(未配置邮箱，跳过邮件) {subject}")
+        return
     try:
         msg = MIMEText(body, "plain", "utf-8")
         msg["From"] = formataddr((f"{LOCATION_NAME}签证监控", EMAIL_SENDER))
         msg["To"] = EMAIL_RECEIVER
         msg["Subject"] = Header(subject, 'utf-8')
         print("正在连接邮件服务器...")
-        server = smtplib.SMTP_SSL(SMTP_SERVER, SMTP_PORT)
-        server.login(EMAIL_SENDER, EMAIL_PASSWORD)
-        print("邮件服务器登录成功，正在发送邮件...")
-        server.sendmail(EMAIL_SENDER, [EMAIL_RECEIVER], msg.as_string())
-        server.quit()
+        context = ssl.create_default_context()  # 校验服务器证书，防止密码被中间人截获
+        with smtplib.SMTP_SSL(SMTP_SERVER, SMTP_PORT, context=context, timeout=30) as server:
+            server.login(EMAIL_SENDER, EMAIL_PASSWORD)
+            print("邮件服务器登录成功，正在发送邮件...")
+            server.sendmail(EMAIL_SENDER, [EMAIL_RECEIVER], msg.as_string())
         print(f"邮件已成功发送至 {EMAIL_RECEIVER}")
     except Exception as e:
         print(f"邮件发送失败，错误: {e}")
@@ -98,9 +160,35 @@ def countdown_timer(total_seconds):
     print("\n倒计时结束。                                   ")
 
 # --- 主程序 ---
+def check_config():
+    if CONFIG["APPLICANT_NAME"] == PLACEHOLDER_NAME or not CONFIG["APPLICANT_NAME"].strip():
+        raise SystemExit(
+            "请先在 config.json 中把 APPLICANT_NAME 改成预约页面上显示的申请人姓名 "
+            "(与页面上的文字完全一致)。Set APPLICANT_NAME in config.json to the name shown on the schedule page."
+        )
+    for k in ("EARLIEST_DATE_STR", "LATEST_DATE_STR"):
+        datetime.strptime(BOOKING_CONFIG[k], "%Y-%m-%d")
+    print(f"领事馆: {LOCATION_NAME} | 日期范围: {BOOKING_CONFIG['EARLIEST_DATE_STR']} 至 {BOOKING_CONFIG['LATEST_DATE_STR']}")
+    print(f"自动预定: {'开启' if BOOKING_CONFIG['BOOKING_ENABLED'] else '关闭(仅监控)'} | DRY_RUN: {BOOKING_CONFIG['DRY_RUN']}")
+    if not EMAIL_ENABLED:
+        print("提示: 邮箱未配置完整，日期变动只会打印在终端，不会发邮件。")
+
+
+def find_location_value(driver):
+    """在领事馆下拉框中按显示文字找到目标领事馆，返回其 value；找不到时返回 None。"""
+    select = Select(driver.find_element(By.ID, "post_select"))
+    for opt in select.options:
+        text = (opt.text or "").strip().upper()
+        if opt.get_attribute("value") and any(m.upper() in text for m in LOCATION_MATCHES):
+            return opt.get_attribute("value")
+    return None
+
+
 def main():
+    check_config()
     options = uc.ChromeOptions()
-    options.add_argument("--no-first-run --no-service-autorun --password-store=basic")
+    options.add_argument("--no-first-run")
+    options.add_argument("--no-service-autorun")
     driver = uc.Chrome(options=options)
     
     booking_completed_successfully = False
@@ -137,18 +225,20 @@ def main():
                 print("页面已刷新，等待页面加载...")
 
                 # 等待并选择领事馆
-                # TODO: 将下面的 'Your Name' 替换为你在预约系统中显示的申请人姓名
-                wait.until(EC.visibility_of_element_located((By.XPATH, "//label[text()='Your Name']")))
+                # 申请人姓名来自 config.json 的 APPLICANT_NAME
+                name = CONFIG['APPLICANT_NAME'].strip()
+                name_literal = f"'{name}'" if '"' in name else f'"{name}"'
+                name_xpath = f"//label[normalize-space(text())={name_literal}]"
+                wait.until(EC.visibility_of_element_located((By.XPATH, name_xpath)))
                 print("申请人加载成功，等待领事馆选择下拉框及其选项加载...")
 
-                option_locator = (By.XPATH, f"//select[@id='post_select']/option[@value='{LOCATION_VALUE_ID}']")
                 print("正在等待目标领事馆选项加载...")
-                wait.until(EC.presence_of_element_located(option_locator))
+                location_value = wait.until(find_location_value)
                 print("目标领事馆选项已成功加载。")
 
                 select = Select(driver.find_element(By.ID, "post_select"))
                 print(f"正在选择领事馆: {LOCATION_NAME}")
-                select.select_by_value(LOCATION_VALUE_ID)
+                select.select_by_value(location_value)
                 
                 print("领事馆选择成功，等待日历加载...")
                 wait.until(EC.text_to_be_present_in_element((By.ID, "datepicker-message"), "选择日期"))

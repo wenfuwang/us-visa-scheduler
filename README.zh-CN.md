@@ -27,37 +27,22 @@ pip install -r requirements.txt
 
 ### 2. 配置
 
-打开 `main.py`，编辑顶部的配置区域：
+所有设置放在 `config.json` 中（已加入 .gitignore，姓名和邮箱密码不会被提交）：
 
-**领事馆选择**
-
-```python
-LOCATION_NAME = "SHANGHAI"  # "SHANGHAI" / "WUHAN" / "SHENYANG"
+```bash
+cp config.example.json config.json
 ```
 
-**邮件配置** — 需要使用 SMTP 授权码（如 QQ 邮箱授权码）
+然后编辑 `config.json`：
 
-```python
-SMTP_SERVER = "smtp.qq.com"
-SMTP_PORT = 465
-EMAIL_SENDER = "your_email@qq.com"
-EMAIL_PASSWORD = "your_smtp_app_password"
-EMAIL_RECEIVER = "your_receiver@example.com"
-```
+- `APPLICANT_NAME`：**必填**，登录后预约页面上显示的申请人姓名，必须完全一致。未替换占位符时脚本不会启动。
+- `LOCATION_NAME`：领事馆，按下拉框文字匹配：`BEIJING` / `SHANGHAI` / `GUANGZHOU` / `WUHAN` / `SHENYANG`，默认 `BEIJING`。
+- `EARLIEST_DATE_STR` / `LATEST_DATE_STR`：可接受日期范围 `YYYY-MM-DD`，`"today"` 表示运行当天。默认今天至 `2027-01-31`。
+- `BOOKING_ENABLED`：`false` 仅监控（默认），`true` 自动点击预定流程。
+- `DRY_RUN`：`true` 不点击最终提交（默认），`false` 真实提交。
+- `EMAIL_SENDER` / `EMAIL_PASSWORD` / `EMAIL_RECEIVER`：可选，SMTP 授权码而非登录密码。留空则只在终端打印。
 
-**自动预定**（可选）
-
-```python
-BOOKING_CONFIG = {
-    "BOOKING_ENABLED": False,
-    "EARLIEST_DATE_STR": "2025-08-01",
-    "LATEST_DATE_STR": "2025-08-31",
-    "DRY_RUN": True,              # True = 仅模拟，False = 真正提交
-    "KEEP_BROWSER_OPEN_ON_EXIT": True
-}
-```
-
-**申请人姓名** — 在 `main.py` 中搜索 `Your Name`，替换为你在预约页面上显示的姓名。
+任何设置都可以用环境变量 `VISA_<键名>` 覆盖，例如 `VISA_EMAIL_PASSWORD`。
 
 ### 3. 运行
 
