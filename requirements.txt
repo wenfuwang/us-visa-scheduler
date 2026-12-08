@@ -1,2 +1,4 @@
-undetected-chromedriver
-selenium
+undetected-chromedriver==3.5.5
+selenium==4.54.0
+# undetected-chromedriver imports distutils, which Python 3.12+ only gets from setuptools
+setuptools==84.2.1

@@ -7,7 +7,7 @@ Automatically monitor available U.S. visa appointment dates on [usvisascheduling
 ## Features
 
 - Real-time monitoring of visa appointment availability
-- Supports multiple consulates: Shanghai, Wuhan, Shenyang
+- Supports multiple consulates: Beijing, Shanghai, Guangzhou, Wuhan, Shenyang
 - Randomized check intervals (3–9 min) to reduce detection risk
 - Email notifications on date changes (new / removed slots)
 - Auto-booking within a configurable date range (with dry-run safety mode)
@@ -27,37 +27,24 @@ pip install -r requirements.txt
 
 ### 2. Configure
 
-Open `main.py` and edit the top section:
+Settings live in `config.json`, which is gitignored so your name and email password never get committed.
 
-**Consulate**
-
-```python
-LOCATION_NAME = "SHANGHAI"  # "SHANGHAI" / "WUHAN" / "SHENYANG"
+```bash
+cp config.example.json config.json
 ```
 
-**Email** — use an SMTP app password (e.g. QQ Mail authorization code)
+Then edit `config.json`:
 
-```python
-SMTP_SERVER = "smtp.qq.com"
-SMTP_PORT = 465
-EMAIL_SENDER = "your_email@qq.com"
-EMAIL_PASSWORD = "your_smtp_app_password"
-EMAIL_RECEIVER = "your_receiver@example.com"
-```
+| Key | What to put |
+|---|---|
+| `APPLICANT_NAME` | **Required.** The applicant name exactly as shown on the scheduling page after login. The bot refuses to start until you replace the placeholder. |
+| `LOCATION_NAME` | Consulate, matched against the dropdown text: `BEIJING`, `SHANGHAI`, `GUANGZHOU`, `WUHAN`, `SHENYANG`. Default `BEIJING`. |
+| `EARLIEST_DATE_STR` / `LATEST_DATE_STR` | Acceptable booking range, `YYYY-MM-DD`. `"today"` means the day you run it. Default today → `2027-01-31`. |
+| `BOOKING_ENABLED` | `false` = watch only (default). `true` = click through the booking flow. |
+| `DRY_RUN` | `true` = never press the final submit (default). `false` = really submit. |
+| `EMAIL_SENDER` / `EMAIL_PASSWORD` / `EMAIL_RECEIVER` | Optional. SMTP app password (e.g. QQ Mail authorization code), not your login password. Leave blank to only print to the terminal. |
 
-**Auto-booking** (optional)
-
-```python
-BOOKING_CONFIG = {
-    "BOOKING_ENABLED": False,
-    "EARLIEST_DATE_STR": "2025-08-01",
-    "LATEST_DATE_STR": "2025-08-31",
-    "DRY_RUN": True,              # True = preview only, False = submit
-    "KEEP_BROWSER_OPEN_ON_EXIT": True
-}
-```
-
-**Applicant name** — search for `Your Name` in `main.py` and replace it with the name shown on the appointment page.
+Any key can also be set as an environment variable named `VISA_<KEY>`, e.g. `VISA_EMAIL_PASSWORD`, so the password doesn't have to sit in a file.
 
 ### 3. Run
 
